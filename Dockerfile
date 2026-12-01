@@ -4,11 +4,11 @@
 # The engine's repo: a fork of zephel01/Abyss with DeepSeek V4.1 conversation slots (README).
 ARG ABYSS_REPO=juhovan/Abyss
 # renovate: datasource=github-releases depName=juhovan/Abyss
-ARG ABYSS_VERSION=v1.3.206-slots.1
+ARG ABYSS_VERSION=v1.3.237-slots.1
 # The commit the tag points to (the tarball's PREBUILT.json names it too): the server is fetched by commit.
-ARG ABYSS_COMMIT=dab4fd549b9ecf30664f7b4e06f05d62ac3d030a
+ARG ABYSS_COMMIT=99a5011289487361e9b88689fa3f0fcbad48827a
 # The release's abyss-engine-cuda-linux-x64.tar.gz; the release's own SHA256SUMS is not part of the check.
-ARG ABYSS_ENGINE_SHA256=9efce411db43967fd8afe0f6089f70464c7836fce569aff8d7c263ba1f8475ae
+ARG ABYSS_ENGINE_SHA256=6a4bc334d991b8187d54bbe64ec548be7a200ac4a5f42026678a1aff3dfeb460
 # llama.cpp b11870, the first with DeepSeek V4.1's deepseek41v projector (the engine's own llama.cpp pin is older).
 ARG LLAMA_CPP_VISION_COMMIT=74bca3950054eed1795f525cb9cf06bfe796492d
 
