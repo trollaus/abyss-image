@@ -2,32 +2,35 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "customManagers:dockerfileVersions",
     "customManagers:githubActionsVersions"
   ],
   "timezone": "Europe/Helsinki",
   "semanticCommits": "disabled",
+  "customManagers": [
+    {
+      "description": "Moves ABYSS_VERSION and ABYSS_ENGINE_SHA256 together: github-release-attachments finds the asset the current SHA-256 belongs to (in the release's SHA256SUMS) and takes the same asset's from the new release. The versioning orders the fork's v<upstream>-slots.<n> tags; the default ignores -slots.<n>.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG ABYSS_REPO=(?<depName>\\S+)\\s[\\s\\S]*?ARG ABYSS_VERSION=(?<currentValue>\\S+)\\s[\\s\\S]*?ARG ABYSS_ENGINE_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-slots\\.(?<build>\\d+)$"
+    }
+  ],
   "packageRules": [
     {
-      "description": "The release tag (ABYSS_VERSION, a Dockerfile ARG under a `# renovate: datasource=github-releases depName=juhovan/Abyss` comment) is the only thing Renovate tracks; a postUpgradeTask fills the two companion pins (ABYSS_COMMIT, ABYSS_ENGINE_SHA256) after the bump. The fork's release tags carry a suffix (v1.3.206-slots.1), which semver counts as a pre-release, so ignoreUnstable is off. The task is best-effort: hosted Mend Renovate blocks arbitrary postUpgradeTask commands unless they are allowlisted (docs.renovatebot.com/mend-hosted/faq, \"How can I run arbitrary commands\"), so the CI build check (.github/workflows/abyss-image.yml) is the enforcement.",
       "matchPackageNames": [
         "juhovan/Abyss"
       ],
       "schedule": [
         "* 6 * * 1"
       ],
-      "ignoreUnstable": false,
-      "postUpgradeTasks": {
-        "commands": [
-          "node .github/renovate/abyss-pins.mjs"
-        ],
-        "installTools": {
-          "node": {}
-        }
-      },
       "prBodyNotes": [
-        "⚠️ The `ABYSS_COMMIT` and `ABYSS_ENGINE_SHA256` pins in `Dockerfile` are auto-filled by the postUpgradeTask (`.github/renovate/abyss-pins.mjs`): it reads the bumped `ABYSS_VERSION`, resolves the tag's commit and the release's `SHA256SUMS`, and rewrites the two ARGs in place. The task only runs where the command is allowlisted - hosted Mend blocks arbitrary commands - so if the pins are still stale in this PR, the CI build check (`.github/workflows/abyss-image.yml`) is the enforcement: the PR must not pass it while the pins are stale. If the build fails on a pip pin, re-measure the pinned list (the comment above the `pip install` in the Dockerfile) and update it in the same PR.",
-        "After merge, CI publishes `ghcr.io/trollaus/abyss-image:<ABYSS_VERSION>` (plus `sha-<ABYSS_COMMIT short>` and `latest`) and prints the pinned `image:` line at the end of the run. The consuming role's Renovate then proposes the new release tag; deploy the role (e.g. `--tags abyss`)."
+        "If the build fails on a pip pin, re-measure the pinned list (the comment above the `pip install` in the Dockerfile) and update it in the same PR.",
+        "After merge, CI publishes `ghcr.io/trollaus/abyss-image:<ABYSS_VERSION>` (plus `sha-<commit>` and `latest`). The consuming role's Renovate then proposes the new release tag; deploy the role (e.g. `--tags abyss`)."
       ]
     }
   ]
