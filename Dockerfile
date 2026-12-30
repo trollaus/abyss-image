@@ -1,62 +1,54 @@
 # Abyss engine (the fork's release CUDA build, sm_86/89/120) + Python server, for DeepSeek V4.1 Flash, and the CPU
 # image encoder. The tarball bundles cudart / cuBLAS / cuBLASLt; the host's nvidia driver (580+, 610+ recommended)
 # provides libcuda. The ARGs below are what the image is; README.md has the pipeline and the pins.
-# The engine's repo: a fork of zephel01/Abyss with DeepSeek V4.1 conversation slots (README).
+# The engine's repo: a fork of zephel01/Abyss (README, "The fork").
 ARG ABYSS_REPO=juhovan/Abyss
-# renovate: datasource=github-releases depName=juhovan/Abyss
-ARG ABYSS_VERSION=v1.3.237-slots.1
-# The commit the tag points to (the tarball's PREBUILT.json names it too): the server is fetched by commit.
-ARG ABYSS_COMMIT=99a5011289487361e9b88689fa3f0fcbad48827a
-# The release's abyss-engine-cuda-linux-x64.tar.gz; the release's own SHA256SUMS is not part of the check.
-ARG ABYSS_ENGINE_SHA256=6a4bc334d991b8187d54bbe64ec548be7a200ac4a5f42026678a1aff3dfeb460
+# The fork's release, also the image's tag. Renovate moves it together with the SHA-256.
+ARG ABYSS_VERSION=v1.3.322-slots.1
+# The release's abyss-engine-cuda-linux-x64.tar.gz. Its PREBUILT.json names the commit it was built from, which is
+# the commit the server and the image encoder are fetched by.
+ARG ABYSS_ENGINE_SHA256=e6229504137f77cff0bce74bebef7cebd999768351174253303705728fdbe43f
 # llama.cpp b11870, the first with DeepSeek V4.1's deepseek41v projector (the engine's own llama.cpp pin is older).
 ARG LLAMA_CPP_VISION_COMMIT=74bca3950054eed1795f525cb9cf06bfe796492d
 
+# The engine and the source tree of its commit.
+FROM debian:trixie AS source
+ARG ABYSS_REPO
+ARG ABYSS_VERSION
+ARG ABYSS_ENGINE_SHA256
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://github.com/${ABYSS_REPO}/releases/download/${ABYSS_VERSION}/abyss-engine-cuda-linux-x64.tar.gz" -o /engine.tar.gz \
+    && echo "${ABYSS_ENGINE_SHA256}  /engine.tar.gz" | sha256sum -c \
+    && mkdir /engine && tar xzf /engine.tar.gz -C /engine --strip-components=1 && rm /engine.tar.gz
+RUN commit=$(sed -n 's/.*"commit": "\([0-9a-f]\{40\}\)".*/\1/p' /engine/PREBUILT.json) \
+    && test -n "$commit" \
+    && git init /Abyss && git -C /Abyss remote add origin https://github.com/${ABYSS_REPO}.git \
+    && git -C /Abyss fetch --depth 1 origin "$commit" && git -C /Abyss checkout -f FETCH_HEAD
+
 # strata-vision (tools/vision on llama.cpp's mtmd): the releases carry no image encoder. CPU only, AVX2 baseline.
 FROM debian:trixie AS vision
-ARG ABYSS_REPO
-ARG ABYSS_COMMIT
 ARG LLAMA_CPP_VISION_COMMIT
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git cmake ninja-build g++ \
     && rm -rf /var/lib/apt/lists/*
-RUN git init /src && git -C /src remote add origin https://github.com/${ABYSS_REPO}.git \
-    && git -C /src fetch --depth 1 origin ${ABYSS_COMMIT} && git -C /src checkout -f FETCH_HEAD \
-    && git init /llama && git -C /llama remote add origin https://github.com/ggml-org/llama.cpp.git \
+RUN git init /llama && git -C /llama remote add origin https://github.com/ggml-org/llama.cpp.git \
     && git -C /llama fetch --depth 1 origin ${LLAMA_CPP_VISION_COMMIT} && git -C /llama checkout -f FETCH_HEAD
+COPY --from=source /Abyss /src
 RUN cmake -S /src/tools/vision -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=/llama -DSTRATA_PORTABLE=ON \
     && cmake --build /build --target strata-vision
 
 FROM debian:trixie
-ARG ABYSS_REPO
-ARG ABYSS_VERSION
-ARG ABYSS_COMMIT
-ARG ABYSS_ENGINE_SHA256
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv git curl \
     && rm -rf /var/lib/apt/lists/*
-# A pinned fetch: the commit, not the tag; a shallow fetch of the commit is enough.
-RUN git init /Abyss \
-    && git -C /Abyss remote add origin https://github.com/${ABYSS_REPO}.git \
-    && git -C /Abyss fetch --depth 1 origin ${ABYSS_COMMIT} \
-    && git -C /Abyss checkout -f FETCH_HEAD
+COPY --from=source /Abyss /Abyss
 WORKDIR /Abyss
 # Pinned to the venv measured on the trial build (2026-11-22); bump the pins with ABYSS_VERSION.
 RUN python3 -m venv .venv \
     && .venv/bin/pip install --no-cache-dir \
         numpy==2.5.5 Jinja2==3.1.6 regex==2026.11.19 PyYAML==6.0.4 \
         tqdm==4.70.1 requests==2.34.2 pillow==13.0.0 psutil==7.2.2
-# The prebuilt engine for this commit: downloaded for the release tag, verified against
-# the hard-coded SHA-256, unpacked into build/ (its one top folder dropped, the strata
-# link and the exec bits kept by the tarball), and the engine's build commit is checked
-# against ABYSS_COMMIT so a bump that forgets the pin fails the build.
-RUN mkdir -p build/.pin \
-    && curl -fsSL "https://github.com/${ABYSS_REPO}/releases/download/${ABYSS_VERSION}/abyss-engine-cuda-linux-x64.tar.gz" \
-       -o build/.pin/abyss-engine-cuda-linux-x64.tar.gz \
-    && echo "${ABYSS_ENGINE_SHA256}  build/.pin/abyss-engine-cuda-linux-x64.tar.gz" | sha256sum -c \
-    && tar xzf build/.pin/abyss-engine-cuda-linux-x64.tar.gz -C build/.pin \
-    && mv build/.pin/abyss-engine-cuda-linux-x64/* build/ \
-    && rm -rf build/.pin \
-    && ABYSS_COMMIT=${ABYSS_COMMIT} .venv/bin/python -c 'import json, os, sys; c = json.load(open("build/PREBUILT.json"))["commit"]; want = os.environ["ABYSS_COMMIT"]; sys.stderr.write("the engine was built from %s, but the server is pinned to %s: update ABYSS_COMMIT\n" % (c, want)) if c != want else None; sys.exit(0 if c == want else 1)' \
-    && .venv/bin/python -m py_compile serve/server.py tools/iq_pack.py
+COPY --from=source /engine build
+RUN .venv/bin/python -m py_compile serve/server.py tools/iq_pack.py
 COPY --from=vision /build/bin/strata-vision build/strata-vision
 EXPOSE 8082
 CMD [".venv/bin/python", "serve/server.py", "--engine", "strata", "--config", "abyss-dsv41.json", "--port", "8082"]

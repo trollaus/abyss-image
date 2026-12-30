@@ -1,14 +1,7 @@
 name: Abyss image
 
-# The abyss image is built here and published to ghcr.io/trollaus/abyss-image;
-# consumers pull a digest-pinned reference and never build on the host
-# (e.g. an ansible container role). This is the gate: the build runs the Dockerfile's own checks -
-# the engine tarball's `sha256sum -c` against ABYSS_ENGINE_SHA256, the PREBUILT.json commit
-# check against ABYSS_COMMIT, the pip install and the py_compile - so a stale pin (a version
-# moved, the companion pins stale) or a pip pin that no longer resolves fails the PR before
-# the image is published, not the deploy. Triggered when the Dockerfile or this pipeline's
-# own files change (the workflow especially, since it enforces everything else), so it never
-# runs on unrelated PRs.
+# Builds the image and publishes it from master to ghcr.io/trollaus/abyss-image. The build is the gate for a bump: it
+# verifies the engine tarball against ABYSS_ENGINE_SHA256 and fetches the commit that tarball names (README, "Pipeline").
 on:
   # Manual rebuild / re-publish of a tag without a commit (e.g. a redo after
   # a pinned upstream release moved).
@@ -17,14 +10,12 @@ on:
     paths:
       - Dockerfile
       - .github/workflows/abyss-image.yml
-      - .github/renovate/abyss-pins.mjs
       - renovate.json
   push:
     branches: [master]
     paths:
       - Dockerfile
       - .github/workflows/abyss-image.yml
-      - .github/renovate/abyss-pins.mjs
       - renovate.json
 
 permissions:
@@ -40,27 +31,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Syntax-check the postUpgradeTask script
-        run: node --check .github/renovate/abyss-pins.mjs
-
-      - name: Read the pins
+      - name: Read the version
         id: pins
         run: |
-          # Tags: the release (ABYSS_VERSION, which consumers pin by digest and Renovate orders)
-          # and sha-<ABYSS_COMMIT short>.
-          version=$(grep -oP '^ARG ABYSS_VERSION=\K\S+' Dockerfile)
-          commit=$(grep -oP '^ARG ABYSS_COMMIT=\K\S+' Dockerfile)
           echo "image=ghcr.io/trollaus/abyss-image" >> "$GITHUB_OUTPUT"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "sha=sha-$(echo "${commit}" | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "version=$(grep -oP '^ARG ABYSS_VERSION=\K\S+' Dockerfile)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to ghcr
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
 
-      # The build is self-verifying: the tarball's sha256sum -c and the PREBUILT.json
-      # commit check run inside it, so a poisoned digest or a forgotten pin fails here.
       - name: Build the abyss image
-        run: docker build --pull -f Dockerfile -t "${{ steps.pins.outputs.image }}:${{ steps.pins.outputs.version }}" .
+        env:
+          IMAGE: ${{ steps.pins.outputs.image }}
+          VERSION: ${{ steps.pins.outputs.version }}
+        run: docker build --pull -t "$IMAGE:$VERSION" .
 
       # Publish on master: a push, or a manual run (workflow_dispatch) of master. PR builds only build.
       - name: Push the abyss image
@@ -68,10 +52,10 @@ jobs:
         env:
           IMAGE: ${{ steps.pins.outputs.image }}
           VERSION: ${{ steps.pins.outputs.version }}
-          SHA_TAG: ${{ steps.pins.outputs.sha }}
         run: |
-          for t in "$SHA_TAG" latest; do docker tag "$IMAGE:$VERSION" "$IMAGE:$t"; done
-          for t in "$VERSION" "$SHA_TAG" latest; do docker push "$IMAGE:$t"; done
+          commit=$(docker run --rm "$IMAGE:$VERSION" git rev-parse HEAD)
+          for t in "sha-${commit:0:12}" latest; do docker tag "$IMAGE:$VERSION" "$IMAGE:$t"; done
+          for t in "$VERSION" "sha-${commit:0:12}" latest; do docker push "$IMAGE:$t"; done
 
       # The manifest digest, from the registry (a local build has no RepoDigests yet):
       # the image line a consumer pins (e.g. a role's static docker-compose.yml).
